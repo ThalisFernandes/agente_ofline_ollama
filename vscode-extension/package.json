@@ -1,0 +1,129 @@
+{
+  "name": "assistente-codigo-offline",
+  "displayName": "Assistente de Código Offline",
+  "description": "Assistente de IA offline para sugestões e explicações de código usando Ollama/Mistral",
+  "version": "1.0.0",
+  "publisher": "dev-local",
+  "engines": {
+    "vscode": "^1.74.0"
+  },
+  "categories": [
+    "Other",
+    "Machine Learning",
+    "Snippets"
+  ],
+  "keywords": [
+    "ai",
+    "code-assistant",
+    "offline",
+    "ollama",
+    "mistral"
+  ],
+  "activationEvents": [
+    "onLanguage:python",
+    "onLanguage:javascript",
+    "onLanguage:java",
+    "onLanguage:cpp",
+    "onLanguage:c"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "assistente.explicarCodigo",
+        "title": "Explicar código selecionado",
+        "category": "Assistente IA"
+      },
+      {
+        "command": "assistente.gerarFuncao",
+        "title": "Gerar função a partir de prompt",
+        "category": "Assistente IA"
+      },
+      {
+        "command": "assistente.gerarTestes",
+        "title": "Gerar testes unitários",
+        "category": "Assistente IA"
+      },
+      {
+        "command": "assistente.iniciarServicos",
+        "title": "Iniciar serviços do assistente",
+        "category": "Assistente IA"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "assistente.explicarCodigo",
+          "when": "editorHasSelection",
+          "group": "assistente@1"
+        },
+        {
+          "command": "assistente.gerarTestes",
+          "when": "editorHasSelection",
+          "group": "assistente@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "assistente.explicarCodigo",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "assistente.gerarFuncao",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "assistente.gerarTestes",
+          "when": "editorIsOpen"
+        },
+        {
+          "command": "assistente.iniciarServicos",
+          "when": "true"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Assistente de Código Offline",
+      "properties": {
+        "assistente.backendUrl": {
+          "type": "string",
+          "default": "http://localhost:8000",
+          "description": "URL do backend API"
+        },
+        "assistente.temperatura": {
+          "type": "number",
+          "default": 0.7,
+          "minimum": 0.0,
+          "maximum": 2.0,
+          "description": "Temperatura do modelo (criatividade)"
+        },
+        "assistente.maxTokens": {
+          "type": "number",
+          "default": 500,
+          "minimum": 50,
+          "maximum": 2000,
+          "description": "Máximo de tokens na resposta"
+        },
+        "assistente.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Iniciar serviços automaticamente"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "devDependencies": {
+    "@types/vscode": "^1.74.0",
+    "@types/node": "16.x",
+    "typescript": "^4.9.4"
+  },
+  "dependencies": {
+    "axios": "^1.6.0",
+    "vscode-languageclient": "^9.0.1"
+  }
+}
