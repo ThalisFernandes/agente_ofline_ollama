@@ -1,28 +1,28 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
 import axios from 'axios';
+import { LanguageClient, LanguageClientOptions, ServerOptions, TransportKind } from 'vscode-languageclient/node';
+import { StatusBarManager, NotificationManager, ConfigManager } from './statusBar';
 
-let client: LanguageClient;
+let client: LanguageClient | undefined;
+let statusBarManager: StatusBarManager | undefined;
 
-// funcao pra ativar a extensao
-export function activate(context: vscode.ExtensionContext) {
-    console.log('Assistente de Código Offline ativado!');
-
-    // configuracoes da extensao
-    const config = vscode.workspace.getConfiguration('assistente');
-    const backendUrl = config.get<string>('backendUrl', 'http://localhost:8000');
-
-    // inicia servidor LSP
-    startLanguageServer(context);
-
+export async function activate(context: vscode.ExtensionContext) {
+    console.log('Ativando extensao Assistente de IA Offline');
+    
+    // inicializa gerenciador da barra de status
+    statusBarManager = new StatusBarManager();
+    context.subscriptions.push(statusBarManager);
+    
     // registra comandos
-    registerCommands(context, backendUrl);
-
-    // auto-start se configurado
-    if (config.get<boolean>('autoStart', false)) {
-        vscode.commands.executeCommand('assistente.iniciarServicos');
+    registerCommands(context);
+    
+    // inicia servidor LSP se configurado
+    if (ConfigManager.getAutoStart()) {
+        await startLanguageServer(context);
     }
+    
+    NotificationManager.showInfo('Assistente de IA Offline ativado com sucesso!');
 }
 
 function startLanguageServer(context: vscode.ExtensionContext) {
@@ -64,12 +64,12 @@ function startLanguageServer(context: vscode.ExtensionContext) {
     client.start();
 }
 
-function registerCommands(context: vscode.ExtensionContext, backendUrl: string) {
+function registerCommands(context: vscode.ExtensionContext) {
     // comando pra explicar codigo selecionado
     const explicarCodigo = vscode.commands.registerCommand('assistente.explicarCodigo', async () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
-            vscode.window.showErrorMessage('Nenhum editor ativo');
+            NotificationManager.showWarning('Nenhum editor ativo encontrado');
             return;
         }
 
@@ -77,27 +77,28 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
         const selectedText = editor.document.getText(selection);
         
         if (!selectedText.trim()) {
-            vscode.window.showErrorMessage('Nenhum código selecionado');
+            NotificationManager.showWarning('Selecione um trecho de código para explicar');
             return;
         }
 
         const language = getLanguageFromDocument(editor.document);
         
         try {
-            vscode.window.showInformationMessage('Explicando código...');
-            
-            const response = await axios.post(`${backendUrl}/explain`, {
-                code: selectedText,
-                language: language,
-                context: 'Código selecionado no VSCode'
-            });
+            await NotificationManager.showProgress('Explicando código...', async (progress) => {
+                progress.report({ message: 'Enviando código para análise...' });
+                
+                const response = await axios.post(`${ConfigManager.getBackendUrl()}/explain`, {
+                    code: selectedText,
+                    language: language
+                }, { timeout: 30000 });
 
-            if (response.data && response.data.explanation) {
-                // mostra explicacao em painel
-                showExplanationPanel(response.data.explanation, selectedText, language);
-            }
-        } catch (error) {
-            vscode.window.showErrorMessage(`Erro ao explicar código: ${error}`);
+                progress.report({ message: 'Preparando explicação...' });
+                
+                await showExplanationPanel(response.data.explanation, selectedText, language);
+            });
+            
+        } catch (error: any) {
+            NotificationManager.showError(`Erro ao explicar código: ${error.message}`);
         }
     });
 
@@ -105,13 +106,13 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
     const gerarFuncao = vscode.commands.registerCommand('assistente.gerarFuncao', async () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
-            vscode.window.showErrorMessage('Nenhum editor ativo');
+            NotificationManager.showWarning('Nenhum editor ativo encontrado');
             return;
         }
 
         const prompt = await vscode.window.showInputBox({
             prompt: 'Descreva a função que deseja gerar',
-            placeHolder: 'Ex: função que calcula fibonacci recursivamente'
+            placeHolder: 'Ex: função para calcular fibonacci recursivo'
         });
 
         if (!prompt) {
@@ -121,22 +122,26 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
         const language = getLanguageFromDocument(editor.document);
         
         try {
-            vscode.window.showInformationMessage('Gerando função...');
-            
-            const response = await axios.post(`${backendUrl}/complete`, {
-                code: `# ${prompt}`,
-                language: language
+            await NotificationManager.showProgress('Gerando função...', async (progress) => {
+                progress.report({ message: 'Processando prompt...' });
+                
+                const response = await axios.post(`${ConfigManager.getBackendUrl()}/complete`, {
+                    code: `// ${prompt}`,
+                    language: language
+                }, { timeout: 30000 });
+
+                progress.report({ message: 'Inserindo código...' });
+                
+                const position = editor.selection.active;
+                await editor.edit(editBuilder => {
+                    editBuilder.insert(position, `\n${response.data.completion}\n`);
+                });
             });
 
-            if (response.data && response.data.suggestion) {
-                // insere codigo na posicao do cursor
-                const position = editor.selection.active;
-                editor.edit(editBuilder => {
-                    editBuilder.insert(position, response.data.suggestion);
-                });
-            }
-        } catch (error) {
-            vscode.window.showErrorMessage(`Erro ao gerar função: ${error}`);
+            NotificationManager.showInfo('Função gerada com sucesso!');
+            
+        } catch (error: any) {
+            NotificationManager.showError(`Erro ao gerar função: ${error.message}`);
         }
     });
 
@@ -144,7 +149,7 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
     const gerarTestes = vscode.commands.registerCommand('assistente.gerarTestes', async () => {
         const editor = vscode.window.activeTextEditor;
         if (!editor) {
-            vscode.window.showErrorMessage('Nenhum editor ativo');
+            NotificationManager.showWarning('Nenhum editor ativo encontrado');
             return;
         }
 
@@ -152,7 +157,7 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
         const selectedText = editor.document.getText(selection);
         
         if (!selectedText.trim()) {
-            vscode.window.showErrorMessage('Selecione uma função para gerar testes');
+            NotificationManager.showWarning('Selecione uma função para gerar testes');
             return;
         }
 
@@ -164,44 +169,141 @@ function registerCommands(context: vscode.ExtensionContext, backendUrl: string) 
         const language = getLanguageFromDocument(editor.document);
         
         try {
-            vscode.window.showInformationMessage('Gerando testes...');
-            
-            const response = await axios.post(`${backendUrl}/testgen`, {
-                function_code: selectedText,
-                language: language,
-                function_name: functionName || 'função'
+            await NotificationManager.showProgress('Gerando testes unitários...', async (progress) => {
+                progress.report({ message: 'Analisando código...' });
+                
+                const response = await axios.post(`${ConfigManager.getBackendUrl()}/testgen`, {
+                    code: selectedText,
+                    language: language,
+                    function_name: functionName || 'função'
+                }, { timeout: 30000 });
+
+                progress.report({ message: 'Preparando testes...' });
+                
+                if (response.data && response.data.tests) {
+                    // mostra testes em novo documento
+                    await showTestsInNewDocument(response.data.tests, language);
+                }
             });
 
-            if (response.data && response.data.tests) {
-                // mostra testes em novo documento
-                showTestsInNewDocument(response.data.tests, language);
-            }
-        } catch (error) {
-            vscode.window.showErrorMessage(`Erro ao gerar testes: ${error}`);
+            NotificationManager.showInfo('Testes gerados com sucesso!');
+            
+        } catch (error: any) {
+            NotificationManager.showError(`Erro ao gerar testes: ${error.message}`);
         }
     });
 
     // comando pra iniciar servicos
     const iniciarServicos = vscode.commands.registerCommand('assistente.iniciarServicos', async () => {
         try {
-            // verifica se backend ta rodando
-            const healthResponse = await axios.get(`${backendUrl}/health`, { timeout: 5000 });
+            await NotificationManager.showProgress('Verificando serviços...', async (progress) => {
+                progress.report({ message: 'Testando conexão com backend...' });
+                
+                const healthResponse = await axios.get(`${ConfigManager.getBackendUrl()}/health`, { timeout: 5000 });
+                
+                progress.report({ message: 'Verificando status dos serviços...' });
+                
+                if (healthResponse.data.status === 'healthy') {
+                    const ollamaStatus = healthResponse.data.services?.ollama?.status === 'online' ? '✅' : '❌';
+                    const mistralStatus = healthResponse.data.services?.ollama?.mistral_available ? '✅' : '❌';
+                    
+                    NotificationManager.showInfo(
+                        `Serviços: ✅ Backend | ${ollamaStatus} Ollama | ${mistralStatus} Mistral`
+                    );
+                } else {
+                    NotificationManager.showWarning('Alguns serviços estão com problemas');
+                }
+            });
             
-            if (healthResponse.data.status === 'ok') {
-                const ollamaStatus = healthResponse.data.ollama_connection === 'ok' ? '✅' : '❌';
-                vscode.window.showInformationMessage(
-                    `Serviços do assistente: ✅ Backend | ${ollamaStatus} Ollama`
-                );
+            // força verificação do status bar
+            if (statusBarManager) {
+                await statusBarManager.forceCheck();
             }
-        } catch (error) {
-            vscode.window.showErrorMessage(
+            
+        } catch (error: any) {
+            NotificationManager.showError(
                 'Erro ao conectar com os serviços. Verifique se o backend e Ollama estão rodando.'
             );
         }
     });
 
+    // comando pra toggle do status
+    const toggleStatus = vscode.commands.registerCommand('assistente.toggleStatus', async () => {
+        if (statusBarManager) {
+            await statusBarManager.forceCheck();
+            const status = statusBarManager.getStatus();
+            
+            const actions = status.isOnline ? 
+                ['Ver Cache', 'Limpar Cache'] : 
+                ['Iniciar Serviços', 'Ajuda'];
+                
+            const choice = await vscode.window.showQuickPick(actions, {
+                placeHolder: 'Escolha uma ação'
+            });
+            
+            switch (choice) {
+                case 'Ver Cache':
+                    vscode.commands.executeCommand('assistente.verCache');
+                    break;
+                case 'Limpar Cache':
+                    vscode.commands.executeCommand('assistente.limparCache');
+                    break;
+                case 'Iniciar Serviços':
+                    vscode.commands.executeCommand('assistente.iniciarServicos');
+                    break;
+                case 'Ajuda':
+                    vscode.env.openExternal(vscode.Uri.parse('https://github.com/seu-repo/assistente-ia-offline'));
+                    break;
+            }
+        }
+    });
+
+    // comando pra ver estatisticas do cache
+    const verCache = vscode.commands.registerCommand('assistente.verCache', async () => {
+        try {
+            const response = await axios.get(`${ConfigManager.getBackendUrl()}/cache/stats`);
+            const stats = response.data;
+            
+            const message = `📊 Estatísticas do Cache:
+• Entradas: ${stats.total_entries}
+• Tamanho: ${(stats.memory_size_bytes / 1024).toFixed(1)} KB
+• Arquivos no disco: ${stats.disk_files}
+• TTL padrão: ${stats.default_ttl}s`;
+
+            NotificationManager.showInfo(message);
+            
+        } catch (error: any) {
+            NotificationManager.showError(`Erro ao obter estatísticas: ${error.message}`);
+        }
+    });
+
+    // comando pra limpar cache
+    const limparCache = vscode.commands.registerCommand('assistente.limparCache', async () => {
+        const confirm = await vscode.window.showWarningMessage(
+            'Tem certeza que deseja limpar todo o cache?',
+            'Sim', 'Cancelar'
+        );
+        
+        if (confirm === 'Sim') {
+            try {
+                await axios.delete(`${ConfigManager.getBackendUrl()}/cache`);
+                NotificationManager.showInfo('Cache limpo com sucesso!');
+            } catch (error: any) {
+                NotificationManager.showError(`Erro ao limpar cache: ${error.message}`);
+            }
+        }
+    });
+
     // registra todos os comandos
-    context.subscriptions.push(explicarCodigo, gerarFuncao, gerarTestes, iniciarServicos);
+    context.subscriptions.push(
+        explicarCodigo, 
+        gerarFuncao, 
+        gerarTestes, 
+        iniciarServicos,
+        toggleStatus,
+        verCache,
+        limparCache
+    );
 }
 
 function getLanguageFromDocument(document: vscode.TextDocument): string {
@@ -298,8 +400,13 @@ function escapeHtml(text: string): string {
     return div.innerHTML;
 }
 
-// funcao pra desativar a extensao
 export function deactivate(): Thenable<void> | undefined {
+    console.log('Desativando extensao Assistente de IA Offline');
+    
+    if (statusBarManager) {
+        statusBarManager.dispose();
+    }
+    
     if (!client) {
         return undefined;
     }

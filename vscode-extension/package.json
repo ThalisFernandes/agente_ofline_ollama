@@ -45,8 +45,18 @@
         "category": "Assistente IA"
       },
       {
-        "command": "assistente.iniciarServicos",
-        "title": "Iniciar serviços do assistente",
+        "command": "assistente.toggleStatus",
+        "title": "Toggle Status",
+        "category": "Assistente IA"
+      },
+      {
+        "command": "assistente.verCache",
+        "title": "Ver Estatísticas do Cache",
+        "category": "Assistente IA"
+      },
+      {
+        "command": "assistente.limparCache",
+        "title": "Limpar Cache",
         "category": "Assistente IA"
       }
     ],
